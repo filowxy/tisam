@@ -1,0 +1,481 @@
+From 41a39b7104a6da760aab3d949fa2bc18cbea1b1f Mon Sep 17 00:00:00 2001
+From: trae-solo-agent <solo-agent@trae.ai>
+Date: Fri, 1 Jan 2027 15:06:40 +0800
+Subject: [PATCH] feat: add YACL-backed in-game config screen
+
+- PreferencesModel edits the existing preferences.json fields only: the
+  "show reminders" toggle writes permanently_skipped, and reset restores
+  the fresh decay state (reminder_count, launches_since_reminder,
+  last_reminder_date). File format, keys and defaults are unchanged, and
+  the modpack author's modules.json stays read-only from the UI.
+- TisamConfigScreen builds the screen with Yet Another Config Lib and is
+  reached from the mods-list "Config" button via IConfigScreenFactory.
+- YACL stays a soft dependency: compileOnly in Gradle, optional in
+  neoforge.mods.toml, and gated by a ModList check before the screen class
+  is resolved, so installs without YACL still load.
+- PreferencesModelTest covers the toggle mapping, the counter reset and
+  the persisted key set.
+---
+ CHANGELOG.md                                  |  4 +
+ README.md                                     | 12 ++-
+ build.gradle.kts                              | 11 +++
+ src/main/java/com/tisam/Tisam.java            | 25 +++++
+ src/main/java/com/tisam/TisamConstants.java   |  9 ++
+ .../client/screen/TisamConfigScreen.java      | 76 +++++++++++++++
+ .../com/tisam/config/PreferencesModel.java    | 64 +++++++++++++
+ .../resources/META-INF/neoforge.mods.toml     | 10 ++
+ .../resources/assets/tisam/lang/en_us.json    | 10 +-
+ .../resources/assets/tisam/lang/zh_cn.json    | 10 +-
+ .../tisam/config/PreferencesModelTest.java    | 92 +++++++++++++++++++
+ 11 files changed, 320 insertions(+), 3 deletions(-)
+ create mode 100644 src/main/java/com/tisam/client/screen/TisamConfigScreen.java
+ create mode 100644 src/main/java/com/tisam/config/PreferencesModel.java
+ create mode 100644 src/test/java/com/tisam/config/PreferencesModelTest.java
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d12fbc1..1f85298 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- In-game config screen (Yet Another Config Lib): toggle reminders on/off, see where the settings live, and reset the reminder decay counters. Reached through the "Config" button in the mods list; YACL stays an optional soft dependency and is never bundled.
++
+ ### Changed
+ 
+ - Tab row uses `Elements.row(Justify.EQUAL, ...)`; the private equal-width row class is removed.
+diff --git a/README.md b/README.md
+index 530352a..3ab6d57 100644
+--- a/README.md
++++ b/README.md
+@@ -68,6 +68,15 @@ To preview the prompt at any time, set `"preview": true` in `modules.json`.
+ | `reminder_count` | int | Total reminders shown so far; drives the decay strategy |
+ | `last_reminder_date` | string | ISO date of the most recent reminder (informational) |
+ 
++### In-game settings (optional)
++
++If [Yet Another Config Lib](https://modrinth.com/mod/yacl) is installed, TISAM adds a **Config** button to its
++entry in the mods list. The screen edits the same `preferences.json` described above — switch reminders on or
++off (the `permanently_skipped` flag) and reset the reminder decay counters, no file editing required. YACL is an
++optional dependency; TISAM never bundles it, and without YACL the mod simply has no settings screen.
++
++`modules.json` stays modpack-author territory and is not editable from the screen.
++
+ ---
+ 
+ ## Permanent Skip
+@@ -75,7 +84,8 @@ To preview the prompt at any time, set `"preview": true` in `modules.json`.
+ When the player clicks "Permanently Skip" on the first prompt, TISAM shows a **disclaimer dialog** before
+ committing. The confirmation button is **disabled for 5 seconds** to prevent mis-clicks. The disclaimer
+ text is read from `modules.json`'s `disclaimer_text` field. To re-enable reminders later, delete
+-`preferences.json` or set `permanently_skipped` to `false`.
++`preferences.json`, set `permanently_skipped` to `false`, or use the in-game settings screen
++(see [In-game settings](#in-game-settings-optional)).
+ 
+ ---
+ 
+diff --git a/build.gradle.kts b/build.gradle.kts
+index 8fe25e8..48c3951 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -42,11 +42,22 @@ object ModConfig {
+ version = ModConfig.MOD_VERSION
+ group = "com.tisam"
+ 
++repositories {
++    // Yet Another Config Lib (in-game settings screen).
++    maven("https://maven.isxander.dev/releases") { name = "Xander Maven" }
++}
++
+ dependencies {
+     // Hellow is a separate mod: compile against its jar, resolve it at runtime
+     // through the NeoForge mod dependency declared in neoforge.mods.toml.
+     compileOnly(files("libs/hellow-1.0.0.jar"))
+ 
++    // YACL backs the in-game config screen and is a SOFT dependency: compileOnly
++    // here (so the screen is type-checked against the real API), optional in
++    // neoforge.mods.toml, and gated by a runtime ModList check in Tisam. Never
++    // bundled — players install YACL themselves.
++    compileOnly("dev.isxander:yet-another-config-lib:3.7.1+1.21.1-neoforge")
++
+     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+     // Gson is a runtime dep of Minecraft; the unit-test classpath doesn't inherit
+     // it, and ModuleEntry's config tests exercise the lenient deserializer directly.
+diff --git a/src/main/java/com/tisam/Tisam.java b/src/main/java/com/tisam/Tisam.java
+index c93155a..fdbefff 100644
+--- a/src/main/java/com/tisam/Tisam.java
++++ b/src/main/java/com/tisam/Tisam.java
+@@ -1,10 +1,13 @@
+ package com.tisam;
+ 
+ import com.tisam.client.TisamClientEvents;
++import com.tisam.client.screen.TisamConfigScreen;
+ import net.neoforged.api.distmarker.Dist;
+ import net.neoforged.bus.api.IEventBus;
+ import net.neoforged.fml.ModContainer;
++import net.neoforged.fml.ModList;
+ import net.neoforged.fml.common.Mod;
++import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+ 
+ @Mod(value = TisamConstants.MOD_ID, dist = Dist.CLIENT)
+ public class Tisam {
+@@ -13,5 +16,27 @@ public class Tisam {
+         // Title-screen button + first prompt are driven by client events
+         // (ScreenEvent.Init.Post → button, ClientTick → deferred prompt) registered in
+         // TisamClientEvents.TitleEvents — no setup needed here.
++        registerConfigScreen(modContainer);
++    }
++
++    /**
++     * Adds the "Config" button to TISAM's entry in the mods list, backed by a YACL
++     * screen.
++     *
++     * <p>YACL is compile-time only, so the check happens before the factory (and
++     * therefore {@link TisamConfigScreen}, whose imports are all YACL classes) is
++     * ever resolved: on an install without YACL the mod loads normally and simply
++     * has no settings screen, instead of dying with {@code NoClassDefFoundError}.
++     */
++    private static void registerConfigScreen(ModContainer modContainer) {
++        if (!ModList.get().isLoaded(TisamConstants.YACL_MOD_ID)) {
++            TisamConstants.LOG.info("[tisam] {} not installed — in-game config screen unavailable",
++                    TisamConstants.YACL_MOD_ID);
++            return;
++        }
++        modContainer.registerExtensionPoint(IConfigScreenFactory.class,
++                (IConfigScreenFactory) (container, parent) -> TisamConfigScreen.create(parent));
++        TisamConstants.LOG.info("[tisam] {} detected — in-game config screen registered",
++                TisamConstants.YACL_MOD_ID);
+     }
+ }
+diff --git a/src/main/java/com/tisam/TisamConstants.java b/src/main/java/com/tisam/TisamConstants.java
+index 53fe224..60c0553 100644
+--- a/src/main/java/com/tisam/TisamConstants.java
++++ b/src/main/java/com/tisam/TisamConstants.java
+@@ -36,6 +36,15 @@ public final class TisamConstants {
+     /** Per-player preferences — TISAM writes this. */
+     public static final String CONFIG_PREFERENCES_FILE = "preferences.json";
+ 
++    // -------- Optional integrations --------
++
++    /**
++     * NeoForge mod id of Yet Another Config Lib, the library behind TISAM's in-game
++     * settings screen. Always a soft dependency: checked through {@code ModList}
++     * before any {@code dev.isxander.yacl3} class is touched.
++     */
++    public static final String YACL_MOD_ID = "yet_another_config_lib_v3";
++
+     // -------- Default values (used when JSON files are missing fields) --------
+ 
+     /** Default decay intervals: 1,1,3,3,3,7,7,7,7,15 launches between reminders. */
+diff --git a/src/main/java/com/tisam/client/screen/TisamConfigScreen.java b/src/main/java/com/tisam/client/screen/TisamConfigScreen.java
+new file mode 100644
+index 0000000..ad26842
+--- /dev/null
++++ b/src/main/java/com/tisam/client/screen/TisamConfigScreen.java
+@@ -0,0 +1,76 @@
++package com.tisam.client.screen;
++
++import com.tisam.TisamConstants;
++import com.tisam.config.ConfigManager;
++import com.tisam.config.PreferencesModel;
++import dev.isxander.yacl3.api.ButtonOption;
++import dev.isxander.yacl3.api.ConfigCategory;
++import dev.isxander.yacl3.api.LabelOption;
++import dev.isxander.yacl3.api.Option;
++import dev.isxander.yacl3.api.OptionDescription;
++import dev.isxander.yacl3.api.YetAnotherConfigLib;
++import dev.isxander.yacl3.api.controller.TickBoxControllerBuilder;
++import net.minecraft.client.gui.screens.Screen;
++import net.minecraft.network.chat.Component;
++
++/**
++ * TISAM's in-game settings screen, built with Yet Another Config Lib.
++ *
++ * <p><b>Soft dependency:</b> YACL is compiled against only ({@code compileOnly});
++ * players install it themselves. Every class here imports {@code dev.isxander.yacl3.*},
++ * so this class is only ever loaded after the runtime {@code ModList} check in
++ * {@link com.tisam.Tisam} has confirmed {@code yet_another_config_lib_v3} is present.
++ * Do not reference it from mod-load-time code.
++ *
++ * <p>The screen edits {@link com.tisam.config.PreferencesData} through
++ * {@link PreferencesModel}; the modpack author's {@code modules.json} is left
++ * untouched so a player cannot rewrite the pack's recommendation list by accident.
++ */
++public final class TisamConfigScreen {
++    private TisamConfigScreen() {}
++
++    /**
++     * Builds a fresh YACL screen parented to {@code parent}. YACL binds one screen
++     * per generated instance, so callers must build a new one every time.
++     */
++    public static Screen create(Screen parent) {
++        // Same PreferencesData instance the reminder gate reads, so a toggle takes
++        // effect on the next title-screen pass instead of after a restart.
++        PreferencesModel model = new PreferencesModel(
++                ConfigManager.get().getPreferences(),
++                ConfigManager.get()::savePreferences);
++
++        return YetAnotherConfigLib.createBuilder()
++                .title(Component.translatable("tisam.config.title"))
++                .category(ConfigCategory.createBuilder()
++                        .name(Component.translatable("tisam.config.category.reminders"))
++                        .option(Option.<Boolean>createBuilder()
++                                .name(Component.translatable("tisam.config.reminders_enabled"))
++                                .description(OptionDescription.of(
++                                        Component.translatable("tisam.config.reminders_enabled.desc")))
++                                .binding(true, model::remindersEnabled, model::setRemindersEnabled)
++                                .controller(TickBoxControllerBuilder::create)
++                                .build())
++                        .option(ButtonOption.createBuilder()
++                                .name(Component.translatable("tisam.config.reset_counters"))
++                                .description(OptionDescription.of(
++                                        Component.translatable("tisam.config.reset_counters.desc")))
++                                .text(Component.translatable("tisam.config.reset_counters.button"))
++                                // Actions in YACL run on click, outside the save flow, so
++                                // this one writes the file itself — a reset the player then
++                                // cancels would otherwise leave memory and disk disagreeing.
++                                .action((screen, option) -> {
++                                    model.resetCounters();
++                                    model.save();
++                                    TisamConstants.LOG.info("[tisam] Reminder counters reset from config screen");
++                                })
++                                .build())
++                        .option(LabelOption.create(Component.translatable("tisam.config.storage_hint")))
++                        .build())
++                // YACL applies every pending option value first, then runs this — the
++                // single place where the screen persists preferences.json.
++                .save(model::save)
++                .build()
++                .generateScreen(parent);
++    }
++}
+diff --git a/src/main/java/com/tisam/config/PreferencesModel.java b/src/main/java/com/tisam/config/PreferencesModel.java
+new file mode 100644
+index 0000000..10d5c21
+--- /dev/null
++++ b/src/main/java/com/tisam/config/PreferencesModel.java
+@@ -0,0 +1,64 @@
++package com.tisam.config;
++
++import java.util.Objects;
++
++/**
++ * Settings model behind TISAM's in-game config screen.
++ *
++ * <p>It only ever reads/writes the existing {@link PreferencesData} fields, so
++ * {@code config/tisam/preferences.json} keeps its current keys, defaults and
++ * meaning — the screen is a different way to edit the same file, not a second
++ * config format. The modpack author's {@code modules.json} is deliberately out
++ * of reach: those values describe the pack, not the player.
++ *
++ * <p>Kept free of YACL and NeoForge types so the behaviour below is unit-testable
++ * without a game runtime; the screen supplies {@code saveAction}.
++ */
++public final class PreferencesModel {
++    private final PreferencesData data;
++    private final Runnable saveAction;
++
++    public PreferencesModel(PreferencesData data, Runnable saveAction) {
++        this.data = Objects.requireNonNull(data, "data");
++        this.saveAction = Objects.requireNonNull(saveAction, "saveAction");
++    }
++
++    /**
++     * {@code true} while TISAM may show prompts — the inverse of
++     * {@code permanently_skipped}, which is the flag the reminder gate in
++     * {@link com.tisam.client.TisamClientEvents} already reads.
++     */
++    public boolean remindersEnabled() {
++        return !this.data.permanentlySkipped;
++    }
++
++    /**
++     * Writes the inverse of {@link #remindersEnabled()} into {@code permanently_skipped}.
++     *
++     * <p>The decay fields are left alone on purpose: re-enabling reminders resumes
++     * where the player left off instead of restarting the frequency table. Players
++     * who want to be prompted immediately have the explicit
++     * {@link #resetCounters() reset} action.
++     */
++    public void setRemindersEnabled(boolean enabled) {
++        this.data.permanentlySkipped = !enabled;
++    }
++
++    /**
++     * Restores the fresh-install decay state ({@code reminder_count},
++     * {@code launches_since_reminder}, {@code last_reminder_date}), so the next
++     * launch prompts again — the in-game equivalent of deleting
++     * {@code preferences.json}, which is what the disclaimer text used to tell
++     * players to do by hand.
++     */
++    public void resetCounters() {
++        this.data.reminderCount = 0;
++        this.data.launchesSinceReminder = 0;
++        this.data.lastReminderDate = "";
++    }
++
++    /** Persists preferences through the same writer the rest of the mod uses. */
++    public void save() {
++        this.saveAction.run();
++    }
++}
+diff --git a/src/main/resources/META-INF/neoforge.mods.toml b/src/main/resources/META-INF/neoforge.mods.toml
+index 5419ff7..c1894fb 100644
+--- a/src/main/resources/META-INF/neoforge.mods.toml
++++ b/src/main/resources/META-INF/neoforge.mods.toml
+@@ -41,3 +41,13 @@ type = "required"
+ versionRange = "[1.0.0,)"
+ ordering = "NONE"
+ side = "CLIENT"
++
++# Yet Another Config Lib provides the in-game config screen. Optional on purpose:
++# without it TISAM keeps working (no Mods-list "Config" button) instead of failing
++# to load. Compiled against only — never bundled.
++[[dependencies.tisam]]
++modId = "yet_another_config_lib_v3"
++type = "optional"
++versionRange = "[3.7.1,)"
++ordering = "NONE"
++side = "CLIENT"
+diff --git a/src/main/resources/assets/tisam/lang/en_us.json b/src/main/resources/assets/tisam/lang/en_us.json
+index bc819f2..be79dde 100644
+--- a/src/main/resources/assets/tisam/lang/en_us.json
++++ b/src/main/resources/assets/tisam/lang/en_us.json
+@@ -34,5 +34,13 @@
+   "tisam.external_link.copy": "Copy URL",
+   "tisam.external_link.cancel": "Cancel",
+   "tisam.external_link.open": "Open",
+-  "tisam.external_link.too_long": "URL is unusually long — please copy and verify it before opening."
++  "tisam.external_link.too_long": "URL is unusually long — please copy and verify it before opening.",
++  "tisam.config.title": "TISAM Settings",
++  "tisam.config.category.reminders": "Reminders",
++  "tisam.config.reminders_enabled": "Show reminders",
++  "tisam.config.reminders_enabled.desc": "When off, TISAM stays silent for good — the same thing \"Never Remind Again\" does. You can switch it back on at any time.",
++  "tisam.config.reset_counters": "Reminder history",
++  "tisam.config.reset_counters.desc": "Clears how many reminders you have seen and the launch counter the reminder spacing is based on, so the next launch prompts again. Applies immediately.",
++  "tisam.config.reset_counters.button": "Reset",
++  "tisam.config.storage_hint": "These settings are stored in config/tisam/preferences.json. The recommended-content list (modules.json) belongs to the modpack author and is not edited here."
+ }
+diff --git a/src/main/resources/assets/tisam/lang/zh_cn.json b/src/main/resources/assets/tisam/lang/zh_cn.json
+index 140f089..e1d92a6 100644
+--- a/src/main/resources/assets/tisam/lang/zh_cn.json
++++ b/src/main/resources/assets/tisam/lang/zh_cn.json
+@@ -34,5 +34,13 @@
+   "tisam.external_link.copy": "复制链接",
+   "tisam.external_link.cancel": "取消",
+   "tisam.external_link.open": "打开",
+-  "tisam.external_link.too_long": "链接异常长，请先复制并核对后再决定是否打开。"
++  "tisam.external_link.too_long": "链接异常长，请先复制并核对后再决定是否打开。",
++  "tisam.config.title": "TISAM 设置",
++  "tisam.config.category.reminders": "提醒",
++  "tisam.config.reminders_enabled": "显示提醒",
++  "tisam.config.reminders_enabled.desc": "关闭后 TISAM 将永久静默，与点击「不再提醒」效果相同。随时可以重新开启。",
++  "tisam.config.reset_counters": "提醒记录",
++  "tisam.config.reset_counters.desc": "清除已提醒次数与提醒间隔所依据的启动计数，下次启动会重新提醒。点击后立即生效。",
++  "tisam.config.reset_counters.button": "重置",
++  "tisam.config.storage_hint": "以上设置保存在 config/tisam/preferences.json；推荐内容列表（modules.json）由整合包作者维护，不在此处编辑。"
+ }
+diff --git a/src/test/java/com/tisam/config/PreferencesModelTest.java b/src/test/java/com/tisam/config/PreferencesModelTest.java
+new file mode 100644
+index 0000000..b0d8374
+--- /dev/null
++++ b/src/test/java/com/tisam/config/PreferencesModelTest.java
+@@ -0,0 +1,92 @@
++package com.tisam.config;
++
++import org.junit.jupiter.api.Test;
++
++import java.util.concurrent.atomic.AtomicInteger;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++/**
++ * Behaviour of the settings model behind the in-game config screen. The screen
++ * must edit {@code preferences.json} semantics — never re-define them — so these
++ * tests pin the field mapping, the reset result and the persisted JSON shape.
++ */
++class PreferencesModelTest {
++
++    @Test
++    void freshPreferencesShowReminders() {
++        PreferencesModel model = new PreferencesModel(new PreferencesData(), () -> { });
++        assertTrue(model.remindersEnabled());
++    }
++
++    @Test
++    void disablingRemindersSetsPermanentlySkipped() {
++        PreferencesData data = new PreferencesData();
++        PreferencesModel model = new PreferencesModel(data, () -> { });
++
++        model.setRemindersEnabled(false);
++
++        assertTrue(data.permanentlySkipped);
++        assertFalse(model.remindersEnabled());
++    }
++
++    @Test
++    void enablingRemindersKeepsDecayCounters() {
++        PreferencesData data = new PreferencesData();
++        data.permanentlySkipped = true;
++        data.reminderCount = 4;
++        data.launchesSinceReminder = 2;
++        PreferencesModel model = new PreferencesModel(data, () -> { });
++
++        model.setRemindersEnabled(true);
++
++        assertFalse(data.permanentlySkipped);
++        // Re-enabling resumes the decay table instead of restarting it; only the
++        // explicit reset action may zero these.
++        assertEquals(4, data.reminderCount);
++        assertEquals(2, data.launchesSinceReminder);
++    }
++
++    @Test
++    void resetCountersRestoresFreshDecayState() {
++        PreferencesData data = new PreferencesData();
++        data.reminderCount = 6;
++        data.launchesSinceReminder = 5;
++        data.lastReminderDate = "2026-12-31";
++        data.permanentlySkipped = true;
++        PreferencesModel model = new PreferencesModel(data, () -> { });
++
++        model.resetCounters();
++
++        assertEquals(0, data.reminderCount);
++        assertEquals(0, data.launchesSinceReminder);
++        assertEquals("", data.lastReminderDate);
++        // Reset is about the decay only — the skip flag is the toggle's business.
++        assertTrue(data.permanentlySkipped);
++    }
++
++    @Test
++    void saveDelegatesToPreferencesWriter() {
++        AtomicInteger saves = new AtomicInteger();
++        PreferencesModel model = new PreferencesModel(new PreferencesData(), saves::incrementAndGet);
++
++        model.save();
++
++        assertEquals(1, saves.get());
++    }
++
++    @Test
++    void persistedJsonKeepsExistingKeys() {
++        // The screen writes through ConfigManager, which serializes PreferencesData
++        // with this exact Gson. The key set is the file format promised to players
++        // and modpack authors, so it must not drift.
++        String json = ModuleEntry.lenientGson().toJson(new PreferencesData());
++
++        assertTrue(json.contains("\"permanently_skipped\": false"), json);
++        assertTrue(json.contains("\"reminder_count\": 0"), json);
++        assertTrue(json.contains("\"last_reminder_date\": \"\""), json);
++        assertTrue(json.contains("\"launches_since_reminder\": 0"), json);
++    }
++}
+-- 
+2.47.3
+
