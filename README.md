@@ -68,6 +68,15 @@ To preview the prompt at any time, set `"preview": true` in `modules.json`.
 | `reminder_count` | int | Total reminders shown so far; drives the decay strategy |
 | `last_reminder_date` | string | ISO date of the most recent reminder (informational) |
 
+### In-game settings (optional)
+
+If [Yet Another Config Lib](https://modrinth.com/mod/yacl) is installed, TISAM adds a **Config** button to its
+entry in the mods list. The screen edits the same `preferences.json` described above — switch reminders on or
+off (the `permanently_skipped` flag) and reset the reminder decay counters, no file editing required. YACL is an
+optional dependency; TISAM never bundles it, and without YACL the mod simply has no settings screen.
+
+`modules.json` stays modpack-author territory and is not editable from the screen.
+
 ---
 
 ## Permanent Skip
@@ -75,7 +84,8 @@ To preview the prompt at any time, set `"preview": true` in `modules.json`.
 When the player clicks "Permanently Skip" on the first prompt, TISAM shows a **disclaimer dialog** before
 committing. The confirmation button is **disabled for 5 seconds** to prevent mis-clicks. The disclaimer
 text is read from `modules.json`'s `disclaimer_text` field. To re-enable reminders later, delete
-`preferences.json` or set `permanently_skipped` to `false`.
+`preferences.json`, set `permanently_skipped` to `false`, or use the in-game settings screen
+(see [In-game settings](#in-game-settings-optional)).
 
 ---
 

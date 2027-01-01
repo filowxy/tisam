@@ -6,6 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- In-game config screen (Yet Another Config Lib): toggle reminders on/off, see where the settings live, and reset the reminder decay counters. Reached through the "Config" button in the mods list; YACL stays an optional soft dependency and is never bundled.
+
 ### Changed
 
 - Tab row uses `Elements.row(Justify.EQUAL, ...)`; the private equal-width row class is removed.

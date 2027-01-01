@@ -36,6 +36,15 @@ public final class TisamConstants {
     /** Per-player preferences — TISAM writes this. */
     public static final String CONFIG_PREFERENCES_FILE = "preferences.json";
 
+    // -------- Optional integrations --------
+
+    /**
+     * NeoForge mod id of Yet Another Config Lib, the library behind TISAM's in-game
+     * settings screen. Always a soft dependency: checked through {@code ModList}
+     * before any {@code dev.isxander.yacl3} class is touched.
+     */
+    public static final String YACL_MOD_ID = "yet_another_config_lib_v3";
+
     // -------- Default values (used when JSON files are missing fields) --------
 
     /** Default decay intervals: 1,1,3,3,3,7,7,7,7,15 launches between reminders. */

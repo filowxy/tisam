@@ -34,5 +34,13 @@
   "tisam.external_link.copy": "Copy URL",
   "tisam.external_link.cancel": "Cancel",
   "tisam.external_link.open": "Open",
-  "tisam.external_link.too_long": "URL is unusually long — please copy and verify it before opening."
+  "tisam.external_link.too_long": "URL is unusually long — please copy and verify it before opening.",
+  "tisam.config.title": "TISAM Settings",
+  "tisam.config.category.reminders": "Reminders",
+  "tisam.config.reminders_enabled": "Show reminders",
+  "tisam.config.reminders_enabled.desc": "When off, TISAM stays silent for good — the same thing \"Never Remind Again\" does. You can switch it back on at any time.",
+  "tisam.config.reset_counters": "Reminder history",
+  "tisam.config.reset_counters.desc": "Clears how many reminders you have seen and the launch counter the reminder spacing is based on, so the next launch prompts again. Applies immediately.",
+  "tisam.config.reset_counters.button": "Reset",
+  "tisam.config.storage_hint": "These settings are stored in config/tisam/preferences.json. The recommended-content list (modules.json) belongs to the modpack author and is not edited here."
 }

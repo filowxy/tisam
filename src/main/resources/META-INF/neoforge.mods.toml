@@ -41,3 +41,13 @@ type = "required"
 versionRange = "[1.0.0,)"
 ordering = "NONE"
 side = "CLIENT"
+
+# Yet Another Config Lib provides the in-game config screen. Optional on purpose:
+# without it TISAM keeps working (no Mods-list "Config" button) instead of failing
+# to load. Compiled against only — never bundled.
+[[dependencies.tisam]]
+modId = "yet_another_config_lib_v3"
+type = "optional"
+versionRange = "[3.7.1,)"
+ordering = "NONE"
+side = "CLIENT"

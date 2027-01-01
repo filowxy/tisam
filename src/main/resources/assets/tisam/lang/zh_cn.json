@@ -34,5 +34,13 @@
   "tisam.external_link.copy": "复制链接",
   "tisam.external_link.cancel": "取消",
   "tisam.external_link.open": "打开",
-  "tisam.external_link.too_long": "链接异常长，请先复制并核对后再决定是否打开。"
+  "tisam.external_link.too_long": "链接异常长，请先复制并核对后再决定是否打开。",
+  "tisam.config.title": "TISAM 设置",
+  "tisam.config.category.reminders": "提醒",
+  "tisam.config.reminders_enabled": "显示提醒",
+  "tisam.config.reminders_enabled.desc": "关闭后 TISAM 将永久静默，与点击「不再提醒」效果相同。随时可以重新开启。",
+  "tisam.config.reset_counters": "提醒记录",
+  "tisam.config.reset_counters.desc": "清除已提醒次数与提醒间隔所依据的启动计数，下次启动会重新提醒。点击后立即生效。",
+  "tisam.config.reset_counters.button": "重置",
+  "tisam.config.storage_hint": "以上设置保存在 config/tisam/preferences.json；推荐内容列表（modules.json）由整合包作者维护，不在此处编辑。"
 }

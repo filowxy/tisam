@@ -42,10 +42,21 @@ object ModConfig {
 version = ModConfig.MOD_VERSION
 group = "com.tisam"
 
+repositories {
+    // Yet Another Config Lib (in-game settings screen).
+    maven("https://maven.isxander.dev/releases") { name = "Xander Maven" }
+}
+
 dependencies {
     // Hellow is a separate mod: compile against its jar, resolve it at runtime
     // through the NeoForge mod dependency declared in neoforge.mods.toml.
     compileOnly(files("libs/hellow-1.0.0.jar"))
+
+    // YACL backs the in-game config screen and is a SOFT dependency: compileOnly
+    // here (so the screen is type-checked against the real API), optional in
+    // neoforge.mods.toml, and gated by a runtime ModList check in Tisam. Never
+    // bundled — players install YACL themselves.
+    compileOnly("dev.isxander:yet-another-config-lib:3.7.1+1.21.1-neoforge")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     // Gson is a runtime dep of Minecraft; the unit-test classpath doesn't inherit
